@@ -1,4 +1,13 @@
--- 1. INITIALIZE SYSTEM TABLES & SETTINGS
+-- ============================================
+-- AUTO-EXECUTE ON REJOIN / TELEPORT (XENO)
+-- Uncomment and set your raw URL if you want auto re-exec
+-- ============================================
+-- if queue_on_teleport then
+--     queue_on_teleport([[loadstring(game:HttpGet("YOUR_RAW_URL_HERE"))()]])
+-- end
+
+
+-- 1. SERVICES & INIT
 local Functions = {}
 local UIS = game:GetService("UserInputService")
 local Players = game:GetService("Players")
@@ -6,49 +15,35 @@ local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local RunService = game:GetService("RunService")
 local Lighting = game:GetService("Lighting")
 local Workspace = game:GetService("Workspace")
+local HttpService = game:GetService("HttpService")
 
 local LocalPlayer = Players.LocalPlayer
 local PlayerGui = LocalPlayer:WaitForChild("PlayerGui")
 
 if _G.RemoteCodes == nil then
-    _G.RemoteCodes = {
-        ["Abilities"] = "Abilities"
-    }
+    _G.RemoteCodes = {["Abilities"] = "Abilities"}
 end
 
--- SETTINGS FILE PATH (for executors with file system access)
 local SettingsFile = "skillspam_settings.json"
 
--- DEFAULT SETTINGS
 local DefaultSettings = {
-    AutoFarm = {
-        UseSkills = false
-    },
+    AutoFarm = {UseSkills = false},
     CustomWalkSpeed = 16,
-    FpsBoost = false
+    FpsBoost = true  -- kept for settings, but FPS is always ON now
 }
 
--- LOAD SETTINGS FUNCTION
 local function LoadSettings()
     local success, result = pcall(function()
-        if readfile and isfile then
-            if isfile(SettingsFile) then
-                local data = readfile(SettingsFile)
-                local decoded = game:GetService("HttpService"):JSONDecode(data)
-                return decoded
-            end
+        if readfile and isfile and isfile(SettingsFile) then
+            return HttpService:JSONDecode(readfile(SettingsFile))
         end
-        
-        -- Fallback to getgenv if available
         if getgenv and getgenv().SavedSettings then
             return getgenv().SavedSettings
         end
-        
         return nil
     end)
-    
+
     if success and result then
-        -- Merge loaded settings with defaults (in case of missing keys)
         for key, value in pairs(result) do
             if type(value) == "table" then
                 for k, v in pairs(value) do
@@ -56,40 +51,31 @@ local function LoadSettings()
                         DefaultSettings[key][k] = v
                     end
                 end
-            else
-                if DefaultSettings[key] ~= nil then
-                    DefaultSettings[key] = value
-                end
+            elseif DefaultSettings[key] ~= nil then
+                DefaultSettings[key] = value
             end
         end
     end
-    
     return DefaultSettings
 end
 
--- SAVE SETTINGS FUNCTION
 local function SaveSettings()
     pcall(function()
-        local data = game:GetService("HttpService"):JSONEncode(DefaultSettings)
-        
         if writefile then
-            writefile(SettingsFile, data)
+            writefile(SettingsFile, HttpService:JSONEncode(DefaultSettings))
         end
-        
         if setgenv then
             setgenv().SavedSettings = DefaultSettings
         end
     end)
 end
 
--- LOAD SETTINGS ON START
 local Settings = LoadSettings()
-
 local OriginalSettings = {}
-local HiddenObjects = {}
-local CachedPlayers = {}
 
--- 2. CREATE USER INTERFACE (UI)
+-- ============================================
+-- 2. UI (SKILL SPAM)
+-- ============================================
 if PlayerGui:FindFirstChild("SkillSpamUI") then
     PlayerGui.SkillSpamUI:Destroy()
 end
@@ -193,8 +179,8 @@ FpsButton.Size = UDim2.new(1, -30, 0, 30)
 FpsButton.Position = UDim2.new(0, 15, 0.5, -15)
 FpsButton.BackgroundColor3 = Color3.fromRGB(45, 45, 50)
 FpsButton.Font = Enum.Font.GothamBold
-FpsButton.Text = "FPS BOOST: " .. (Settings.FpsBoost and "ON" or "OFF")
-FpsButton.TextColor3 = Settings.FpsBoost and Color3.fromRGB(80, 240, 120) or Color3.fromRGB(240, 80, 80)
+FpsButton.Text = "FPS BOOST: ON (BLATANT)"
+FpsButton.TextColor3 = Color3.fromRGB(80, 240, 120)
 FpsButton.TextSize = 12
 FpsButton.Parent = FpsFrame
 
@@ -204,10 +190,12 @@ FpsCorner.Parent = FpsButton
 
 local FpsStroke = Instance.new("UIStroke")
 FpsStroke.Thickness = 1
-FpsStroke.Color = Settings.FpsBoost and Color3.fromRGB(50, 150, 80) or Color3.fromRGB(60, 60, 65)
+FpsStroke.Color = Color3.fromRGB(50, 150, 80)
 FpsStroke.Parent = FpsButton
 
--- 3. SPEED CONTROL MANAGEMENT FUNCTIONS
+-- ============================================
+-- 3. SPEED
+-- ============================================
 local function UpdateSpeedUI()
     SpeedLabel.Text = "WALKSPEED: " .. tostring(Settings.CustomWalkSpeed)
     SaveSettings()
@@ -234,7 +222,9 @@ RunService.Heartbeat:Connect(function()
     end
 end)
 
--- 4. MORE AGGRESSIVE FPS BOOST
+-- ============================================
+-- 4. BLATANT FPS BOOST (ALWAYS ON)
+-- ============================================
 local function CacheAndDisableObject(desc)
     if desc:IsA("BasePart") then
         if not OriginalSettings[desc] then
@@ -242,20 +232,24 @@ local function CacheAndDisableObject(desc)
                 Material = desc.Material,
                 Reflectance = desc.Reflectance,
                 CanCollide = desc.CanCollide,
-                CastShadow = desc.CastShadow
+                CastShadow = desc.CastShadow,
+                Transparency = desc.Transparency
             }
         end
         desc.Material = Enum.Material.Plastic
         desc.Reflectance = 0
         desc.CastShadow = false
-
-    elseif desc:IsA("ParticleEmitter") or desc:IsA("Smoke") or desc:IsA("Fire") or desc:IsA("Sparkles") then
-        if OriginalSettings[desc] == nil then
-            OriginalSettings[desc] = desc.Enabled
+        -- Extra: make small/decorative parts more transparent
+        if desc.Size.Magnitude < 3 then
+            desc.Transparency = math.max(desc.Transparency, 0.6)
         end
-        desc.Enabled = false
 
-    elseif desc:IsA("Trail") or desc:IsA("Beam") then
+    elseif desc:IsA("ParticleEmitter") 
+        or desc:IsA("Smoke") 
+        or desc:IsA("Fire") 
+        or desc:IsA("Sparkles") 
+        or desc:IsA("Trail") 
+        or desc:IsA("Beam") then
         if OriginalSettings[desc] == nil then
             OriginalSettings[desc] = desc.Enabled
         end
@@ -265,9 +259,15 @@ local function CacheAndDisableObject(desc)
         if OriginalSettings[desc] == nil then
             OriginalSettings[desc] = desc.Transparency
         end
-        desc.Transparency = 1
+        desc.Transparency = math.max(desc.Transparency, 0.8)
 
     elseif desc:IsA("PostEffect") then
+        if OriginalSettings[desc] == nil then
+            OriginalSettings[desc] = desc.Enabled
+        end
+        desc.Enabled = false
+
+    elseif desc:IsA("Atmosphere") or desc:IsA("Sky") or desc:IsA("Clouds") then
         if OriginalSettings[desc] == nil then
             OriginalSettings[desc] = desc.Enabled
         end
@@ -275,92 +275,69 @@ local function CacheAndDisableObject(desc)
     end
 end
 
-local function ApplyUltimateFpsBoost()
+local function ApplyBlatantFpsBoost()
+    -- Lighting nukes
     Lighting.GlobalShadows = false
     Lighting.FogEnd = 1e9
+    Lighting.FogStart = 0
     Lighting.Brightness = 1
+    Lighting.OutdoorAmbient = Color3.fromRGB(0, 0, 0)
+    Lighting.Ambient = Color3.fromRGB(0, 0, 0)
     Lighting.EnvironmentDiffuseScale = 0
     Lighting.EnvironmentSpecularScale = 0
+    Lighting.GeographicLatitude = 0
+    Lighting.ClockTime = 12
 
+    -- Rendering quality to minimum
     pcall(function()
         settings().Rendering.QualityLevel = Enum.QualityLevel.Level01
     end)
-
-    for _, desc in ipairs(Workspace:GetDescendants()) do
-        CacheAndDisableObject(desc)
-    end
-end
-
-local function RevertUltimateFpsBoost()
-    if OriginalSettings.Lighting then
-        for prop, value in pairs(OriginalSettings.Lighting) do
-            Lighting[prop] = value
-        end
-    else
-        Lighting.GlobalShadows = true
-    end
-
     pcall(function()
-        settings().Rendering.QualityLevel = Enum.QualityLevel.Automatic
+        settings().Rendering.SamplingRadius = 0
+    end)
+    pcall(function()
+        settings().Rendering.ShadowIntensity = 0
     end)
 
-    for obj, savedData in pairs(OriginalSettings) do
-        if typeof(obj) == "Instance" and obj.Parent then
-            if type(savedData) == "table" then
-                for prop, value in pairs(savedData) do
-                    pcall(function()
-                        obj[prop] = value
-                    end)
-                end
-            elseif type(savedData) == "boolean" then
-                pcall(function()
-                    obj.Enabled = savedData
-                end)
-            elseif type(savedData) == "number" then
-                pcall(function()
-                    obj.Transparency = savedData
-                end)
+    -- Disable all post-effects in Lighting
+    for _, obj in ipairs(Lighting:GetDescendants()) do
+        if obj:IsA("PostEffect") or obj:IsA("Atmosphere") or obj:IsA("Sky") or obj:IsA("Clouds") then
+            if OriginalSettings[obj] == nil then
+                OriginalSettings[obj] = obj.Enabled
             end
+            obj.Enabled = false
         end
     end
 
-    table.clear(OriginalSettings)
+    -- Process existing workspace objects
+    for _, desc in ipairs(Workspace:GetDescendants()) do
+        pcall(function()
+            CacheAndDisableObject(desc)
+        end)
+    end
 end
 
-FpsButton.MouseButton1Click:Connect(function()
-    Settings.FpsBoost = not Settings.FpsBoost
-    SaveSettings()
+-- Apply blatant FPS boost instantly on load
+ApplyBlatantFpsBoost()
 
-    if Settings.FpsBoost then
-        FpsButton.Text = "FPS BOOST: ON"
-        FpsButton.TextColor3 = Color3.fromRGB(80, 240, 120)
-        FpsStroke.Color = Color3.fromRGB(50, 150, 80)
-        ApplyUltimateFpsBoost()
-    else
-        FpsButton.Text = "FPS BOOST: OFF"
-        FpsButton.TextColor3 = Color3.fromRGB(240, 80, 80)
-        FpsStroke.Color = Color3.fromRGB(60, 60, 65)
-        RevertUltimateFpsBoost()
-    end
-end)
-
+-- Keep applying to new objects
 Workspace.DescendantAdded:Connect(function(desc)
-    if not Settings.FpsBoost then return end
     task.defer(function()
-        if not Settings.FpsBoost then return end
-        CacheAndDisableObject(desc)
+        pcall(function()
+            CacheAndDisableObject(desc)
+        end)
     end)
 end)
 
--- 5. THE SPAM ENGINE FUNCTION
+-- ============================================
+-- 5. SKILL SPAM
+-- ============================================
 function Functions:DoSkills(RepeatCount)
     if not LocalPlayer or not LocalPlayer:FindFirstChild("Backpack") then return end
-
     for _, v in pairs(LocalPlayer.Backpack:GetChildren()) do
         for _ = 0, RepeatCount do
             task.spawn(function()
                 if not Settings.AutoFarm.UseSkills then return end
-
                 if v:FindFirstChild("cooldown") and v.cooldown.Value and (v:FindFirstChild("abilityEvent") or v:FindFirstChild("spellEvent")) then
                     local specificEvent = v:FindFirstChild("abilityEvent") or v:FindFirstChild("spellEvent")
                     if specificEvent then
@@ -369,9 +346,7 @@ function Functions:DoSkills(RepeatCount)
                 elseif v:FindFirstChild("cooldown") and v.cooldown.Value then
                     local dataRemote = ReplicatedStorage:FindFirstChild("dataRemoteEvent")
                     if dataRemote then
-                        local payload = { ["\t"] = v }
-                        payload = _G.RemoteCodes["Abilities"]
-                        dataRemote:FireServer(payload)
+                        dataRemote:FireServer({["\t"] = v, _G.RemoteCodes["Abilities"]})
                     end
                 end
             end)
@@ -388,13 +363,14 @@ task.spawn(function()
     end
 end)
 
--- 6. TOGGLE INPUT DETECTIONS
+-- ============================================
+-- 6. TOGGLE (V)
+-- ============================================
 UIS.InputBegan:Connect(function(input, gameProcessed)
     if gameProcessed then return end
     if input.KeyCode == Enum.KeyCode.V then
         Settings.AutoFarm.UseSkills = not Settings.AutoFarm.UseSkills
         SaveSettings()
-
         if Settings.AutoFarm.UseSkills then
             StatusLabel.TextColor3 = Color3.fromRGB(80, 240, 120)
             StatusLabel.Text = "TOGGLE [V]: SKILL SPAM ON"
@@ -407,13 +383,9 @@ UIS.InputBegan:Connect(function(input, gameProcessed)
     end
 end)
 
--- 7. AUTO-EXECUTE ON REJOIN (if your executor supports it)
-if getgenv and not getgenv().ScriptExecuted then
-    getgenv().ScriptExecuted = true
-    -- This will auto-run when you rejoin if your executor supports persistent getgenv
-end
-
--- Save settings when player leaves
+-- ============================================
+-- 7. SAVE ON LEAVE
+-- ============================================
 Players.LocalPlayer.AncestryChanged:Connect(function()
     if not Players.LocalPlayer.Parent then
         SaveSettings()
