@@ -1,0 +1,426 @@
+-- ============================================
+if queue_on_teleport then 
+    queue_on_teleport([[loadstring(game:HttpGet("PUT_YOUR_RAW_GITHUB_URL_HERE"))()]])
+end
+
+-- 1. INITIALIZE SYSTEM TABLES & SETTINGS
+local Functions = {}
+local UIS = game:GetService("UserInputService")
+local Players = game:GetService("Players")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local RunService = game:GetService("RunService")
+local Lighting = game:GetService("Lighting")
+local Workspace = game:GetService("Workspace")
+
+local LocalPlayer = Players.LocalPlayer
+local PlayerGui = LocalPlayer:WaitForChild("PlayerGui")
+
+if _G.RemoteCodes == nil then
+    _G.RemoteCodes = {
+        ["Abilities"] = "Abilities"
+    }
+end
+
+-- SETTINGS FILE PATH (for executors with file system access)
+local SettingsFile = "skillspam_settings.json"
+
+-- DEFAULT SETTINGS
+local DefaultSettings = {
+    AutoFarm = {
+        UseSkills = false
+    },
+    CustomWalkSpeed = 16,
+    FpsBoost = false
+}
+
+-- LOAD SETTINGS FUNCTION
+local function LoadSettings()
+    local success, result = pcall(function()
+        if readfile and isfile then
+            if isfile(SettingsFile) then
+                local data = readfile(SettingsFile)
+                local decoded = game:GetService("HttpService"):JSONDecode(data)
+                return decoded
+            end
+        end
+        
+        -- Fallback to getgenv if available
+        if getgenv and getgenv().SavedSettings then
+            return getgenv().SavedSettings
+        end
+        
+        return nil
+    end)
+    
+    if success and result then
+        -- Merge loaded settings with defaults (in case of missing keys)
+        for key, value in pairs(result) do
+            if type(value) == "table" then
+                for k, v in pairs(value) do
+                    if DefaultSettings[key] and DefaultSettings[key][k] ~= nil then
+                        DefaultSettings[key][k] = v
+                    end
+                end
+            else
+                if DefaultSettings[key] ~= nil then
+                    DefaultSettings[key] = value
+                end
+            end
+        end
+    end
+    
+    return DefaultSettings
+end
+
+-- SAVE SETTINGS FUNCTION
+local function SaveSettings()
+    pcall(function()
+        local data = game:GetService("HttpService"):JSONEncode(DefaultSettings)
+        
+        if writefile then
+            writefile(SettingsFile, data)
+        end
+        
+        if setgenv then
+            setgenv().SavedSettings = DefaultSettings
+        end
+    end)
+end
+
+-- LOAD SETTINGS ON START
+local Settings = LoadSettings()
+
+local OriginalSettings = {}
+local HiddenObjects = {}
+local CachedPlayers = {}
+
+-- 2. CREATE USER INTERFACE (UI)
+if PlayerGui:FindFirstChild("SkillSpamUI") then
+    PlayerGui.SkillSpamUI:Destroy()
+end
+
+local ScreenGui = Instance.new("ScreenGui")
+ScreenGui.Name = "SkillSpamUI"
+ScreenGui.ResetOnSpawn = false
+ScreenGui.Parent = PlayerGui
+
+local MainFrame = Instance.new("Frame")
+MainFrame.Size = UDim2.new(0, 180, 0, 140)
+MainFrame.Position = UDim2.new(1, -200, 1, -165)
+MainFrame.BackgroundColor3 = Color3.fromRGB(30, 30, 35)
+MainFrame.BorderSizePixel = 0
+MainFrame.Parent = ScreenGui
+
+local UICorner = Instance.new("UICorner")
+UICorner.CornerRadius = UDim.new(0, 8)
+UICorner.Parent = MainFrame
+
+local UIStroke = Instance.new("UIStroke")
+UIStroke.Thickness = 1.5
+UIStroke.Color = Color3.fromRGB(60, 60, 65)
+UIStroke.Parent = MainFrame
+
+local StatusLabel = Instance.new("TextLabel")
+StatusLabel.Size = UDim2.new(1, 0, 0, 45)
+StatusLabel.Position = UDim2.new(0, 0, 0, 0)
+StatusLabel.BackgroundTransparency = 1
+StatusLabel.Font = Enum.Font.GothamBold
+StatusLabel.TextSize = 12
+StatusLabel.TextColor3 = Settings.AutoFarm.UseSkills and Color3.fromRGB(80, 240, 120) or Color3.fromRGB(240, 80, 80)
+StatusLabel.Text = Settings.AutoFarm.UseSkills and "TOGGLE [V]: SKILL SPAM ON" or "TOGGLE [V]: SKILL SPAM OFF"
+StatusLabel.Parent = MainFrame
+
+local Divider1 = Instance.new("Frame")
+Divider1.Size = UDim2.new(1, -20, 0, 1)
+Divider1.Position = UDim2.new(0, 10, 0, 45)
+Divider1.BackgroundColor3 = Color3.fromRGB(50, 50, 55)
+Divider1.BorderSizePixel = 0
+Divider1.Parent = MainFrame
+
+local SpeedFrame = Instance.new("Frame")
+SpeedFrame.Size = UDim2.new(1, 0, 0, 45)
+SpeedFrame.Position = UDim2.new(0, 0, 0, 45)
+SpeedFrame.BackgroundTransparency = 1
+SpeedFrame.Parent = MainFrame
+
+local SpeedLabel = Instance.new("TextLabel")
+SpeedLabel.Size = UDim2.new(1, 0, 1, 0)
+SpeedLabel.BackgroundTransparency = 1
+SpeedLabel.Font = Enum.Font.GothamBold
+SpeedLabel.TextSize = 12
+SpeedLabel.TextColor3 = Color3.fromRGB(220, 220, 225)
+SpeedLabel.Text = "WALKSPEED: " .. tostring(Settings.CustomWalkSpeed)
+SpeedLabel.Parent = SpeedFrame
+
+local MinusButton = Instance.new("TextButton")
+MinusButton.Size = UDim2.new(0, 25, 0, 25)
+MinusButton.Position = UDim2.new(0, 15, 0.5, -12.5)
+MinusButton.BackgroundColor3 = Color3.fromRGB(45, 45, 50)
+MinusButton.Font = Enum.Font.GothamBold
+MinusButton.Text = "-"
+MinusButton.TextColor3 = Color3.fromRGB(255, 255, 255)
+MinusButton.TextSize = 14
+MinusButton.Parent = SpeedFrame
+
+local MinusCorner = Instance.new("UICorner")
+MinusCorner.CornerRadius = UDim.new(0, 4)
+MinusCorner.Parent = MinusButton
+
+local PlusButton = Instance.new("TextButton")
+PlusButton.Size = UDim2.new(0, 25, 0, 25)
+PlusButton.Position = UDim2.new(1, -40, 0.5, -12.5)
+PlusButton.BackgroundColor3 = Color3.fromRGB(45, 45, 50)
+PlusButton.Font = Enum.Font.GothamBold
+PlusButton.Text = "+"
+PlusButton.TextColor3 = Color3.fromRGB(255, 255, 255)
+PlusButton.TextSize = 14
+PlusButton.Parent = SpeedFrame
+
+local PlusCorner = Instance.new("UICorner")
+PlusCorner.CornerRadius = UDim.new(0, 4)
+PlusCorner.Parent = PlusButton
+
+local Divider2 = Instance.new("Frame")
+Divider2.Size = UDim2.new(1, -20, 0, 1)
+Divider2.Position = UDim2.new(0, 10, 0, 90)
+Divider2.BackgroundColor3 = Color3.fromRGB(50, 50, 55)
+Divider2.BorderSizePixel = 0
+Divider2.Parent = MainFrame
+
+local FpsFrame = Instance.new("Frame")
+FpsFrame.Size = UDim2.new(1, 0, 0, 50)
+FpsFrame.Position = UDim2.new(0, 0, 0, 90)
+FpsFrame.BackgroundTransparency = 1
+FpsFrame.Parent = MainFrame
+
+local FpsButton = Instance.new("TextButton")
+FpsButton.Size = UDim2.new(1, -30, 0, 30)
+FpsButton.Position = UDim2.new(0, 15, 0.5, -15)
+FpsButton.BackgroundColor3 = Color3.fromRGB(45, 45, 50)
+FpsButton.Font = Enum.Font.GothamBold
+FpsButton.Text = "FPS BOOST: " .. (Settings.FpsBoost and "ON" or "OFF")
+FpsButton.TextColor3 = Settings.FpsBoost and Color3.fromRGB(80, 240, 120) or Color3.fromRGB(240, 80, 80)
+FpsButton.TextSize = 12
+FpsButton.Parent = FpsFrame
+
+local FpsCorner = Instance.new("UICorner")
+FpsCorner.CornerRadius = UDim.new(0, 6)
+FpsCorner.Parent = FpsButton
+
+local FpsStroke = Instance.new("UIStroke")
+FpsStroke.Thickness = 1
+FpsStroke.Color = Settings.FpsBoost and Color3.fromRGB(50, 150, 80) or Color3.fromRGB(60, 60, 65)
+FpsStroke.Parent = FpsButton
+
+-- 3. SPEED CONTROL MANAGEMENT FUNCTIONS
+local function UpdateSpeedUI()
+    SpeedLabel.Text = "WALKSPEED: " .. tostring(Settings.CustomWalkSpeed)
+    SaveSettings()
+end
+
+MinusButton.MouseButton1Click:Connect(function()
+    if Settings.CustomWalkSpeed > 16 then
+        Settings.CustomWalkSpeed = math.max(16, Settings.CustomWalkSpeed - 5)
+        UpdateSpeedUI()
+    end
+end)
+
+PlusButton.MouseButton1Click:Connect(function()
+    if Settings.CustomWalkSpeed < 500 then
+        Settings.CustomWalkSpeed = math.min(500, Settings.CustomWalkSpeed + 5)
+        UpdateSpeedUI()
+    end
+end)
+
+RunService.Heartbeat:Connect(function()
+    local character = LocalPlayer.Character
+    if character and character:FindFirstChildOfClass("Humanoid") then
+        character:FindFirstChildOfClass("Humanoid").WalkSpeed = Settings.CustomWalkSpeed
+    end
+end)
+
+-- 4. MORE AGGRESSIVE FPS BOOST
+local function CacheAndDisableObject(desc)
+    if desc:IsA("BasePart") then
+        if not OriginalSettings[desc] then
+            OriginalSettings[desc] = {
+                Material = desc.Material,
+                Reflectance = desc.Reflectance,
+                CanCollide = desc.CanCollide,
+                CastShadow = desc.CastShadow
+            }
+        end
+        desc.Material = Enum.Material.Plastic
+        desc.Reflectance = 0
+        desc.CastShadow = false
+
+    elseif desc:IsA("ParticleEmitter") or desc:IsA("Smoke") or desc:IsA("Fire") or desc:IsA("Sparkles") then
+        if OriginalSettings[desc] == nil then
+            OriginalSettings[desc] = desc.Enabled
+        end
+        desc.Enabled = false
+
+    elseif desc:IsA("Trail") or desc:IsA("Beam") then
+        if OriginalSettings[desc] == nil then
+            OriginalSettings[desc] = desc.Enabled
+        end
+        desc.Enabled = false
+
+    elseif desc:IsA("Decal") or desc:IsA("Texture") then
+        if OriginalSettings[desc] == nil then
+            OriginalSettings[desc] = desc.Transparency
+        end
+        desc.Transparency = 1
+
+    elseif desc:IsA("PostEffect") then
+        if OriginalSettings[desc] == nil then
+            OriginalSettings[desc] = desc.Enabled
+        end
+        desc.Enabled = false
+    end
+end
+
+local function ApplyUltimateFpsBoost()
+    Lighting.GlobalShadows = false
+    Lighting.FogEnd = 1e9
+    Lighting.Brightness = 1
+    Lighting.EnvironmentDiffuseScale = 0
+    Lighting.EnvironmentSpecularScale = 0
+
+    pcall(function()
+        settings().Rendering.QualityLevel = Enum.QualityLevel.Level01
+    end)
+
+    for _, desc in ipairs(Workspace:GetDescendants()) do
+        CacheAndDisableObject(desc)
+    end
+end
+
+local function RevertUltimateFpsBoost()
+    if OriginalSettings.Lighting then
+        for prop, value in pairs(OriginalSettings.Lighting) do
+            Lighting[prop] = value
+        end
+    else
+        Lighting.GlobalShadows = true
+    end
+
+    pcall(function()
+        settings().Rendering.QualityLevel = Enum.QualityLevel.Automatic
+    end)
+
+    for obj, savedData in pairs(OriginalSettings) do
+        if typeof(obj) == "Instance" and obj.Parent then
+            if type(savedData) == "table" then
+                for prop, value in pairs(savedData) do
+                    pcall(function()
+                        obj[prop] = value
+                    end)
+                end
+            elseif type(savedData) == "boolean" then
+                pcall(function()
+                    obj.Enabled = savedData
+                end)
+            elseif type(savedData) == "number" then
+                pcall(function()
+                    obj.Transparency = savedData
+                end)
+            end
+        end
+    end
+
+    table.clear(OriginalSettings)
+end
+
+FpsButton.MouseButton1Click:Connect(function()
+    Settings.FpsBoost = not Settings.FpsBoost
+    SaveSettings()
+
+    if Settings.FpsBoost then
+        FpsButton.Text = "FPS BOOST: ON"
+        FpsButton.TextColor3 = Color3.fromRGB(80, 240, 120)
+        FpsStroke.Color = Color3.fromRGB(50, 150, 80)
+        ApplyUltimateFpsBoost()
+    else
+        FpsButton.Text = "FPS BOOST: OFF"
+        FpsButton.TextColor3 = Color3.fromRGB(240, 80, 80)
+        FpsStroke.Color = Color3.fromRGB(60, 60, 65)
+        RevertUltimateFpsBoost()
+    end
+end)
+
+Workspace.DescendantAdded:Connect(function(desc)
+    if not Settings.FpsBoost then return end
+    task.defer(function()
+        if not Settings.FpsBoost then return end
+        CacheAndDisableObject(desc)
+    end)
+end)
+
+-- 5. THE SPAM ENGINE FUNCTION
+function Functions:DoSkills(RepeatCount)
+    if not LocalPlayer or not LocalPlayer:FindFirstChild("Backpack") then return end
+
+    for _, v in pairs(LocalPlayer.Backpack:GetChildren()) do
+        for _ = 0, RepeatCount do
+            task.spawn(function()
+                if not Settings.AutoFarm.UseSkills then return end
+
+                if v:FindFirstChild("cooldown") and v.cooldown.Value and (v:FindFirstChild("abilityEvent") or v:FindFirstChild("spellEvent")) then
+                    local specificEvent = v:FindFirstChild("abilityEvent") or v:FindFirstChild("spellEvent")
+                    if specificEvent then
+                        specificEvent:FireServer()
+                    end
+                elseif v:FindFirstChild("cooldown") and v.cooldown.Value then
+                    local dataRemote = ReplicatedStorage:FindFirstChild("dataRemoteEvent")
+                    if dataRemote then
+                        local payload = { ["\t"] = v }
+                        payload = _G.RemoteCodes["Abilities"]
+                        dataRemote:FireServer(payload)
+                    end
+                end
+            end)
+        end
+    end
+end
+
+task.spawn(function()
+    while true do
+        task.wait(0.17)
+        if Settings.AutoFarm.UseSkills then
+            Functions:DoSkills(5)
+        end
+    end
+end)
+
+-- 6. TOGGLE INPUT DETECTIONS
+UIS.InputBegan:Connect(function(input, gameProcessed)
+    if gameProcessed then return end
+    if input.KeyCode == Enum.KeyCode.V then
+        Settings.AutoFarm.UseSkills = not Settings.AutoFarm.UseSkills
+        SaveSettings()
+
+        if Settings.AutoFarm.UseSkills then
+            StatusLabel.TextColor3 = Color3.fromRGB(80, 240, 120)
+            StatusLabel.Text = "TOGGLE [V]: SKILL SPAM ON"
+            UIStroke.Color = Color3.fromRGB(50, 150, 80)
+        else
+            StatusLabel.TextColor3 = Color3.fromRGB(240, 80, 80)
+            StatusLabel.Text = "TOGGLE [V]: SKILL SPAM OFF"
+            UIStroke.Color = Color3.fromRGB(60, 60, 65)
+        end
+    end
+end)
+
+-- 7. AUTO-EXECUTE ON REJOIN (if your executor supports it)
+if getgenv and not getgenv().ScriptExecuted then
+    getgenv().ScriptExecuted = true
+    -- This will auto-run when you rejoin if your executor supports persistent getgenv
+end
+
+-- Save settings when player leaves
+Players.LocalPlayer.AncestryChanged:Connect(function()
+    if not Players.LocalPlayer.Parent then
+        SaveSettings()
+    end
+end)
